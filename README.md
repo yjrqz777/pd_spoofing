@@ -13,6 +13,8 @@ CH32X035G8U6 的 USB-PD 受电板固件：向电源要一档电压，按需从 X
 
 原理图资料见 [`doc/schematic/`](doc/schematic/)。
 
+![pd-spoofing](doc/img/image_0.png)
+
 ## 按键
 
 - KEY1 单击：目标档位减一
