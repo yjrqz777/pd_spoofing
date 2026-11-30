@@ -2,6 +2,7 @@
 
 CH32X035G8U6 的 USB-PD 受电板固件：向电源要一档电压，按需从 XT30 输出，LCD 显示采样值。
 
+[pd-spoofing 立创开源地址](https://oshwhub.com/yjrqz/project_jpxfyuxn)
 ## 硬件
 
 - MCU：CH32X035G8U6（QFN-28，RISC-V，48MHz HSI）
