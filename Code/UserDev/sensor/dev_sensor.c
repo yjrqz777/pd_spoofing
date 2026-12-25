@@ -12,6 +12,12 @@
 
 static float Vbus, Vout, Ibus, Pow;
 
+/** @brief 三路 EMA 滤波器：状态必须跨周期保留，所以放模块级 static，只在任务首次运行时初始化一次 */
+static tFilterEma tVbusFilter, tVoutFilter, tIbusFilter;
+
+/** @brief EMA 系数：10ms 一拍时时间常数约 100ms */
+#define DEV_SENSOR_EMA_ALPHA  (0.1f)
+
 
 
 /**
@@ -22,7 +28,7 @@ static float Vbus, Vout, Ibus, Pow;
  */
 float DevSensorConvertVbus(void)
 {
-    return BspAdcGetRaw(E_BSP_ADC_VBUS) * BOARD_VOUT_CODE_TO_V;
+    return BspAdcGetRaw(E_BSP_ADC_VBUS) * BOARD_VBUS_CODE_TO_V;
 }
 
 /**
@@ -33,7 +39,7 @@ float DevSensorConvertVbus(void)
  */
 float DevSensorConvertVout(void)
 {
-    return BspAdcGetRaw(E_BSP_ADC_VOUT) * BOARD_VBUS_CODE_TO_V;
+    return BspAdcGetRaw(E_BSP_ADC_VOUT) * BOARD_VOUT_CODE_TO_V;
 }
 
 /**
@@ -80,22 +86,16 @@ float DevSensorGetValue(eDevChannelDef chx)
 
 
 /**
- * @brief DevSensorDrocess 接口处理函数。
-无输入参数。
- * @return 无返回值。
- * @note 调用时应遵循模块初始化顺序与运行上下文要求。
+ * @brief  换算并滤波一次采样结果
+ * @note   滤波器状态在模块级 static 里，这里只做 Update。
+ *         以前把滤波器放在栈上、每次都重新 Init，EMA 每拍都被重置成
+ *         "第一个样本"，输出等于原始值，等于没滤波。
  */
-static void DevSensorDrocess(void)
+static void DevSensorProcess(void)
 {
-    tFilterEma vBusFilter, vOutFilter, iBusFilter;
-
-    FilterEmaInit(&vBusFilter, 0.1f);       /* 初始化时调用一次 */
-    FilterEmaInit(&vOutFilter, 0.1f);       /* 初始化时调用一次 */
-    FilterEmaInit(&iBusFilter, 0.1f);       /* 初始化时调用一次 */
-
-    Vbus = FilterEmaUpdate(&vBusFilter, DevSensorConvertVbus()); /* 每次采样调用 */
-    Vout = FilterEmaUpdate(&vOutFilter, DevSensorConvertVout()); /* 每次采样调用 */
-    Ibus = FilterEmaUpdate(&iBusFilter, DevSensorConvertIbus()); /* 每次采样调用 */
+    Vbus = FilterEmaUpdate(&tVbusFilter, DevSensorConvertVbus());
+    Vout = FilterEmaUpdate(&tVoutFilter, DevSensorConvertVout());
+    Ibus = FilterEmaUpdate(&tIbusFilter, DevSensorConvertIbus());
 
     Pow = Ibus * Vout;
 }
@@ -112,12 +112,15 @@ uint16_t DevSensorTask(void)
 {
     PT_BEGIN()
     {
+        (void)FilterEmaInit(&tVbusFilter, DEV_SENSOR_EMA_ALPHA);   /* 只初始化一次 */
+        (void)FilterEmaInit(&tVoutFilter, DEV_SENSOR_EMA_ALPHA);
+        (void)FilterEmaInit(&tIbusFilter, DEV_SENSOR_EMA_ALPHA);
     }
     while (1)
     {
         PT_WAIT_UNTIL(SNESOR_TASK_MS / OS_TICK_MS);
         (void)BspAdcReadRaw();
-        DevSensorDrocess();
+        DevSensorProcess();
         BspAdcStartInject();
     }
     PT_END();
