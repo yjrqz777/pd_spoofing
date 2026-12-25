@@ -206,12 +206,12 @@ void DevSt7789vFillRect(uint16_t color)
 
 
 
-/* /** */
-/* * @brief  画线（Bresenham 算法） */
-/* * @param[in] x1,y1  起点坐标 */
-/* * @param[in] x2,y2  终点坐标 */
-/* * @param[in] color  线的颜色（RGB565） */
-/* */ */
+/**
+ * @brief  画线（Bresenham 算法）
+ * @param[in] x1,y1  起点坐标
+ * @param[in] x2,y2  终点坐标
+ * @param[in] color  线的颜色（RGB565）
+ */
 void DevSt7789vDrawLine(uint16_t x1,uint16_t y1,uint16_t x2,uint16_t y2,uint16_t color)
 {
 	uint16_t t; 
@@ -248,12 +248,12 @@ void DevSt7789vDrawLine(uint16_t x1,uint16_t y1,uint16_t x2,uint16_t y2,uint16_t
 }
 
 
-/* /** */
-/* * @brief  画空心矩形 */
-/* * @param[in] x1,y1  左上角坐标 */
-/* * @param[in] x2,y2  右下角坐标 */
-/* * @param[in] color  边框颜色（RGB565） */
-/* */ */
+/**
+ * @brief  画空心矩形
+ * @param[in] x1,y1  左上角坐标
+ * @param[in] x2,y2  右下角坐标
+ * @param[in] color  边框颜色（RGB565）
+ */
 void DevSt7789vDrawRectangle(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2,uint16_t color)
 {
 	DevSt7789vDrawLine(x1,y1,x2,y1,color);
@@ -263,12 +263,12 @@ void DevSt7789vDrawRectangle(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2,
 }
 
 
-/* /** */
-/* * @brief  画空心圆（Bresenham 算法） */
-/* * @param[in] x0,y0  圆心坐标 */
-/* * @param[in] r      半径（像素） */
-/* * @param[in] color  圆的颜色（RGB565） */
-/* */ */
+/**
+ * @brief  画空心圆（Bresenham 算法）
+ * @param[in] x0,y0  圆心坐标
+ * @param[in] r      半径（像素）
+ * @param[in] color  圆的颜色（RGB565）
+ */
 void DevSt7789vDrawCircle(uint16_t x0,uint16_t y0,uint8_t r,uint16_t color)
 {
 	int a,b;
