@@ -43,7 +43,7 @@ void BspGpioSetVout(uint8_t val)
 }
 uint8_t BspGpioReadVoutFg(void)
 {
-    GPIO_ReadOutputDataBit(VOUT_EN_PORT, VOUT_EN_PIN);
+    return GPIO_ReadOutputDataBit(VOUT_EN_PORT, VOUT_EN_PIN);
 }
 
 void BspGpioSetLed(uint8_t val)
