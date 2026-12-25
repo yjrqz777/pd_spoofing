@@ -34,16 +34,8 @@ extern "C" {
 /** @brief 等能力报文的超时：1000ms（按 DEV_PD_SERVICE_MS 折算成调用次数） */
 #define DEV_PD_T_SRCCAP     (1000u / DEV_PD_SERVICE_MS)
 
-/** @brief 等 Accept 的超时：500ms（超时后发 Soft Reset 重新同步） */
+/** @brief 等 Accept / PS_RDY 的超时：500ms */
 #define DEV_PD_T_ACCEPT     (500u / DEV_PD_SERVICE_MS)
-
-/** @brief 等 PS_RDY 的超时：600ms
- *  @note  协议规定源端调压最长可用 tPSTransition = 550ms，超时不能比它短，
- *         否则大压差换档（如 5V 到 20V）会被误判。 */
-#define DEV_PD_T_PS_RDY     (600u / DEV_PD_SERVICE_MS)
-
-/** @brief 收到 Wait 后至少隔多久再请求同一档：100ms（tSinkRequest） */
-#define DEV_PD_T_SINK_REQUEST  (100u / DEV_PD_SERVICE_MS)
 
 /** @brief 未连接时每隔几次服务做一遍连接检测（求快） */
 #define DEV_PD_DET_DIV      (5u)
@@ -87,7 +79,7 @@ typedef enum
     E_DEV_PD_WAIT_ACCEPT,   /* 已发请求，等对方接受 */
     E_DEV_PD_WAIT_PS_RDY,   /* 已接受，等电源就绪 */
     E_DEV_PD_READY,         /* 协商完成，电压已到位 */
-    E_DEV_PD_ERROR,         /* 协商失败且没有可回退的契约；档位表还在时仍可以重新请求 */
+    E_DEV_PD_ERROR,         /* 协商失败：超时、被拒、或收到软复位 */
     E_DEV_PD_STATE_MAX
 } eDevPdStateDef;
 
@@ -114,10 +106,8 @@ void DevPdService(void);
 /**
  * @brief 请求对端提供指定 PDO 档位
  * @param[in] u8PdoIndex PDO 在对端能力报文中的序号，范围为 1 至已解析档位数。
- * @return E_OK = 已登记，等 DevPdService() 发出；E_ERROR = 未连接或序号不在档位表里。
+ * @return 操作状态，具体成功、忙碌或错误值由调用接口定义。
  * @note 请求为异步操作；调用返回仅表示请求已受理，不表示电源协商完成。
- *       只有 READY，或 ERROR 且档位表还在时才会真正发出；协商进行中登记的档位
- *       会保留到当前这轮结束后再发。
  */
 eStatusDef DevPdRequestPdo(uint8_t u8PdoIndex);
 

@@ -43,13 +43,11 @@ typedef struct
     eDevPdStateDef eState;        /* 协商状态 */
     uint8_t        u8ActiveIndex; /* 生效档位在报文里的序号，0xFF = 还没有 */
     uint16_t       u16ActiveMv;   /* 生效电压（mV） */
-    uint8_t        u8PendIndex;   /* 等着要发的档位序号，0 = 没有；发出后清 0 */
-    uint8_t        u8ReqIndex;    /* 最近一次发出的档位序号；被拒后回退到生效档 */
+    uint8_t        u8PendIndex;   /* 上层挑好的档位序号，0 = 还没挑 */
+    uint8_t        u8ReqIndex;    /* 正在请求的档位序号 */
     uint8_t        u8MsgId;       /* 报文 ID，3 位，0 到 7 */
     uint16_t       u16Timer;      /* 超时计数，单位 DEV_PD_SERVICE_MS */
-    uint16_t       u16Holdoff;    /* 收到 Wait 后的退避计数，不为 0 时不发请求 */
     uint8_t        u8ErrCnt;      /* 本轮失败次数 */
-    uint8_t        u8WaitCnt;     /* 连续收到 Wait 的次数 */
 } tDevPdLinkDef;
 
 /** @brief 收发缓冲 */
@@ -85,31 +83,24 @@ static void PdLoadHeader(uint8_t u8Ext, uint8_t u8MsgType)
 }
 
 /**
- * @brief  把组好的报文发出去
+ * @brief  把组好的报文发出去，等对端 GoodCRC
  * @param[in] u8DataLen 数据对象字节数，0 或 4
- * @retval E_OK    已发出（BSP_PD_TX_WAIT_GOODCRC = 1 时表示对端已回 GoodCRC）
- * @retval E_ERROR 重发完仍未成功
- * @note   发送与重发在 BSP 的 BspPdSend() 里，本函数只管组报文和记 ID。
+ * @retval E_OK    对端已确认
+ * @retval E_ERROR 重发完仍没确认
+ * @note   GoodCRC 的等待和重发在 BSP 的 BspPdSend() 里，本函数只管组报文和记 ID。
  *         重发时消息 ID 必须不变，对端才认得出是重发，所以 ID 只在成功后加。
  */
 static eStatusDef PdSend(uint8_t u8DataLen)
 {
-    eStatusDef eRet;
-
     tBuf.u8Tx[1] |= (uint8_t)((u8DataLen / 4u) << 4);   /* bit[6:4] 数据对象个数 */
 
-    eRet = BspPdSend(tBuf.u8Tx, (uint8_t)(2u + u8DataLen));
-    if (eRet == E_OK)
+    if (BspPdSend(tBuf.u8Tx, (uint8_t)(2u + u8DataLen)) == E_OK)
     {
         tLink.u8MsgId = (uint8_t)((tLink.u8MsgId + 1u) & 0x07u);
         return E_OK;
     }
-    if (eRet == E_BUSY)
-    {
-        return E_BUSY;
-    }
 
-    log_warn("PD tx failed, type %u", (unsigned)(tBuf.u8Tx[0] & 0x1Fu));   /* 重发完仍未成功 */
+    log_warn("PD tx failed, type %u", (unsigned)(tBuf.u8Tx[0] & 0x1Fu));   /* 对端没回 GoodCRC */
     return E_ERROR;
 }
 
@@ -241,69 +232,6 @@ static uint8_t PdSaveSrcCap(uint8_t u8Len)
 }
 
 /**
- * @brief  按报文序号在当前档位表里找档位
- * @param[in] u8PdoIndex 能力报文里的序号，从 1 开始
- * @return 档位指针；不在表里返回 0
- * @note   序号不等于数组下标加 1：PPS 档不进表，所以必须查。
- */
-static const tDevPdPdoDef *PdFindPdo(uint8_t u8PdoIndex)
-{
-    uint8_t i;
-
-    if (u8PdoIndex == 0u)
-    {
-        return 0;
-    }
-
-    for (i = 0u; i < tCap.u8Count; i++)
-    {
-        if (tCap.tPdo[i].u8PdoIndex == u8PdoIndex)
-        {
-            return &tCap.tPdo[i];
-        }
-    }
-
-    return 0;
-}
-
-/**
- * @brief  收到能力报文、上层又没挑档时，当场要哪一档
- * @note   优先沿用最近一次请求的档位：源端在契约建立后重发能力报文（或
- *         Soft Reset 之后），不能把正在用的 20V 悄悄换回 5V。没有可沿用的才要第一档。
- */
-static uint8_t PdDefaultIndex(void)
-{
-    if (PdFindPdo(tLink.u8ReqIndex) != 0)
-    {
-        return tLink.u8ReqIndex;
-    }
-
-    return tCap.tPdo[0].u8PdoIndex;
-}
-
-/**
- * @brief  发 Soft Reset，回到"等能力报文"
- * @note   协议层复位时消息 ID 归零。源端回 Accept 后会重发能力报文，
- *         由 PdHandleMsg() 当场发 Request 接上。档位表清空，让"等能力报文"的
- *         超时与重试逻辑接管；生效档位作废，上层据此先断开输出。
- */
-static void PdSoftReset(void)
-{
-    tCap.u8Count        = 0u;
-    tLink.u8ActiveIndex = 0xFFu;
-    tLink.u16ActiveMv   = 0u;
-    tLink.u16Timer      = 0u;
-    tLink.eState        = E_DEV_PD_WAIT_SRC_CAP;
-    tLink.u8MsgId       = 0u;
-
-    PdLoadHeader(0u, DEF_TYPE_SOFT_RESET);
-    if (PdSend(0u) != E_OK)
-    {
-        BspPdPhyReset();                            /* 连 Soft Reset 都发不出去：本地 PHY 重来 */
-    }
-}
-
-/**
  * @brief PdTryRequest 接口处理函数。
 无输入参数。
  * @return 无返回值。
@@ -332,15 +260,12 @@ static void PdHandleMsg(uint8_t u8Len)
                 /* 关键：源端要求受电端在 tSenderResponse（24 到 30ms）内把 Request
                    发出去，超时它就判定协议出错并撤掉 VBUS（本板 3V3 从 VBUS 变来，
                    一撤就整板掉电）。所以这里第一件事就是发 Request：
-                     - 上层没有待发档位时，沿用上一次请求的档位，没有才要第一档（5V）；
-                     - 源端重新发能力报文说明它在等回复，Wait 的退避作废；
+                     - 上层还没挑档位时，默认要第一档（5V）；
                      - 任何打印都放在发送之后，日志一行就要几毫秒，放前面会吃掉整个窗口。 */
-                if (PdFindPdo(tLink.u8PendIndex) == 0)
+                if (tLink.u8PendIndex == 0u)
                 {
-                    tLink.u8PendIndex = PdDefaultIndex();
+                    tLink.u8PendIndex = tCap.tPdo[0].u8PdoIndex;
                 }
-                tLink.u16Holdoff = 0u;
-                tLink.u8WaitCnt  = 0u;
                 PdTryRequest();
 
                 if (u8Changed == 0u)
@@ -386,14 +311,10 @@ static void PdHandleMsg(uint8_t u8Len)
         case DEF_TYPE_PS_RDY:
             if (tLink.eState == E_DEV_PD_WAIT_PS_RDY)
             {
-                const tDevPdPdoDef *ptPdo = PdFindPdo(tLink.u8ReqIndex);
-
                 tLink.eState = E_DEV_PD_READY;
                 tLink.u8ActiveIndex = tLink.u8ReqIndex;
-                tLink.u16ActiveMv = (ptPdo != 0) ? ptPdo->u16MinVoltageMv : 0u;
-                tLink.u8WaitCnt = 0u;
-                /* u8PendIndex 不动：协商进行中上层新挑的档位还在里面，
-                   到 READY 后由 PdTryRequest() 接着发，不能在这里吞掉 */
+                tLink.u16ActiveMv = tCap.tPdo[tLink.u8ReqIndex - 1u].u16MinVoltageMv;
+                tLink.u8PendIndex = 0u;
 
                 /* 档位表放在契约成立后再打：协商关键窗口内的每一毫秒都要留给报文 */
                 for (i = 0u; i < tCap.u8Count; i++)
@@ -408,48 +329,16 @@ static void PdHandleMsg(uint8_t u8Len)
 
         case DEF_TYPE_REJECT:
         case DEF_TYPE_WAIT:
-            if (tLink.eState != E_DEV_PD_WAIT_ACCEPT)
-            {
-                break;                              /* 只认对我们 Request 的回复 */
-            }
-
-            /* 被拒或让等时，旧契约仍然有效：有契约就回 READY，没有才算 ERROR。
-               两种状态下都还能再发 Request，不会卡死。 */
-            {
-                uint8_t u8Denied = tLink.u8ReqIndex;
-
-                tLink.eState     = (tLink.u8ActiveIndex != 0xFFu) ? E_DEV_PD_READY : E_DEV_PD_ERROR;
-                tLink.u8ReqIndex = (tLink.u8ActiveIndex != 0xFFu) ? tLink.u8ActiveIndex : 0u;
-                tLink.u16Timer   = 0u;
-
-                /* Wait = 源端暂时给不了：隔 tSinkRequest 再请求同一档，最多重试几次。
-                   上层在这期间又挑了别的档就以上层为准。 */
-                if ((u8Type == DEF_TYPE_WAIT) && (tLink.u8WaitCnt < (uint8_t)DEV_PD_REQ_TRY))
-                {
-                    tLink.u8WaitCnt++;
-                    if (tLink.u8PendIndex == 0u)
-                    {
-                        tLink.u8PendIndex = u8Denied;
-                    }
-                    tLink.u16Holdoff = (uint16_t)DEV_PD_T_SINK_REQUEST;
-                }
-
-                log_warn("PD request pdo%u %s, state %u", (unsigned)u8Denied,
-                         (u8Type == DEF_TYPE_WAIT) ? "wait" : "rejected", (unsigned)tLink.eState);
-            }
+            tLink.eState = E_DEV_PD_ERROR;                /* 对端不接受这个档位 */
+            tLink.u8ErrCnt = 0u;
             break;
 
         case DEF_TYPE_SOFT_RESET:
-            /* 对端要求软复位：协议层复位（消息 ID 归零），回 Accept，然后重新等能力报文。
-               档位表清空，源端迟迟不重发时由"等能力报文"的超时逻辑发 Soft Reset 催它。 */
-            tLink.u8MsgId = 0u;
+            /* 对端要求软复位：回 Accept，然后重新等能力报文 */
             PdLoadHeader(0u, DEF_TYPE_ACCEPT);
             (void)PdSend(0u);
-            tCap.u8Count        = 0u;
-            tLink.u8ActiveIndex = 0xFFu;
-            tLink.u16ActiveMv   = 0u;
-            tLink.eState        = E_DEV_PD_WAIT_SRC_CAP;
-            tLink.u16Timer      = 0u;
+            tLink.eState = E_DEV_PD_WAIT_SRC_CAP;
+            tLink.u16Timer = 0u;
             break;
 
         case DEF_TYPE_GET_SNK_CAP:
@@ -465,33 +354,38 @@ static void PdHandleMsg(uint8_t u8Len)
 }
 
 /**
- * @brief  把待发的档位发成 Request
+ * @brief  把上层挑好的档位发成 Request
  * @note   注意：本函数会往 CC 上发报文，是本板唯一会惊动源端的地方。
- *         可以发的状态：等能力报文（首次协商）、READY（换档）、ERROR 且档位表还在（从
- *         被拒或发送失败里恢复）。协商进行中（等 Accept / PS_RDY）不发，待发档位留到下一轮。
  */
 static void PdTryRequest(void)
 {
-    const tDevPdPdoDef *ptPdo;
+    const tDevPdPdoDef *ptPdo = 0;
     eStatusDef eStatus;
     uint32_t u32Rdo;
     uint16_t u16Current;
+    uint8_t i;
 
-    if ((tLink.u8PendIndex == 0u) || (tLink.u16Holdoff != 0u))
+    if (tLink.u8PendIndex == 0u)
     {
         return;
     }
-    if ((tLink.eState != E_DEV_PD_WAIT_SRC_CAP) &&
-        (tLink.eState != E_DEV_PD_READY) &&
-        ((tLink.eState != E_DEV_PD_ERROR) || (tCap.u8Count == 0u)))
+    /* 等能力报文时可以请求；已经协商好之后再请求 = 换档 */
+    if ((tLink.eState != E_DEV_PD_WAIT_SRC_CAP) && (tLink.eState != E_DEV_PD_READY))
     {
         return;
     }
 
-    ptPdo = PdFindPdo(tLink.u8PendIndex);            /* 序号必须在解析出来的表里 */
+    for (i = 0u; i < tCap.u8Count; i++)               /* 序号必须在解析出来的表里 */
+    {
+        if (tCap.tPdo[i].u8PdoIndex == tLink.u8PendIndex)
+        {
+            ptPdo = &tCap.tPdo[i];
+            break;
+        }
+    }
     if (ptPdo == 0)
     {
-        return;                                     /* 表还没来（或已清空），留着等下一份能力报文 */
+        return;
     }
 
     /* 固定档 RDO：bit[31:28] 位置，bit25 USB communications capable，
@@ -513,10 +407,6 @@ static void PdTryRequest(void)
 
     /* 先把 Request 发出去，再打日志：这几毫秒属于源端的响应窗口，不能花在串口上 */
     eStatus = PdSend(4u);
-    if (eStatus == E_BUSY)
-    {
-        return;                                     /* PHY 正忙着回 GoodCRC，下一拍再试 */
-    }
 
     log_info("PD request pdo%u %umA rdo=%08lX tx=%02X %02X %02X %02X %02X %02X %s",
              (unsigned)tLink.u8PendIndex, (unsigned)ptPdo->u16MaxCurrentMa,
@@ -524,12 +414,11 @@ static void PdTryRequest(void)
              (unsigned)tBuf.u8Tx[0], (unsigned)tBuf.u8Tx[1],
              (unsigned)tBuf.u8Tx[2], (unsigned)tBuf.u8Tx[3],
              (unsigned)tBuf.u8Tx[4], (unsigned)tBuf.u8Tx[5],
-             (eStatus == E_OK) ? "ok" : "tx fail");
+             (eStatus == E_OK) ? "ok" : "no GoodCRC");
 
     if (eStatus == E_OK)
     {
         tLink.u8ReqIndex = tLink.u8PendIndex;
-        tLink.u8PendIndex = 0u;                     /* 已发出；此后上层再挑的档位重新登记 */
         tLink.eState = E_DEV_PD_WAIT_ACCEPT;
         tLink.u16Timer = 0u;
         tLink.u8ErrCnt = 0u;
@@ -540,8 +429,6 @@ static void PdTryRequest(void)
         if (tLink.u8ErrCnt > (uint8_t)DEV_PD_REQ_TRY)
         {
             tLink.eState = E_DEV_PD_ERROR;
-            tLink.u8PendIndex = 0u;                 /* 放弃这次请求，ERROR 下不自动反复重发，由上层决定 */
-            tLink.u8ErrCnt = 0u;
         }
     }
 }
@@ -563,9 +450,7 @@ void DevPdInit(void)
     tLink.u8ReqIndex    = 0u;
     tLink.u8MsgId       = 0u;
     tLink.u16Timer      = 0u;
-    tLink.u16Holdoff    = 0u;
     tLink.u8ErrCnt      = 0u;
-    tLink.u8WaitCnt     = 0u;
 
     tCap.u8Count        = 0u;
 
@@ -611,10 +496,7 @@ static void DevPdDetectCc(void)
         tLink.u8Connected    = 0u;
         tLink.u8ActiveIndex = 0xFFu;
         tLink.u16ActiveMv   = 0u;
-        tLink.u8PendIndex   = 0u;
-        tLink.u8ReqIndex    = 0u;
         tLink.eState        = E_DEV_PD_IDLE;
-        tCap.u8Count        = 0u;                   /* 拔掉了，旧档位表不能再给界面和按键用 */
         BspPdPhyReset();
         log_info("PD disconnected");
 
@@ -642,12 +524,8 @@ static void DevPdDetectCc(void)
     tLink.u8ActiveIndex = 0xFFu;
     tLink.u16ActiveMv   = 0u;
     tLink.u8PendIndex   = 0u;
-    tLink.u8ReqIndex    = 0u;
-    tLink.u8MsgId       = 0u;                       /* 新连接，消息 ID 从 0 开始 */
     tLink.u8ErrCnt      = 0u;
-    tLink.u8WaitCnt     = 0u;
     tLink.u16Timer      = 0u;
-    tLink.u16Holdoff    = 0u;
     tLink.eState        = E_DEV_PD_WAIT_SRC_CAP;
     log_info("PD connected, wait src cap");
 }
@@ -678,10 +556,6 @@ void DevPdService(void)
 
     /* 2) 超时 */
     tLink.u16Timer++;
-    if (tLink.u16Holdoff != 0u)
-    {
-        tLink.u16Holdoff--;                         /* Wait 退避倒计时 */
-    }
     if (tLink.eState == E_DEV_PD_WAIT_SRC_CAP)
     {
         /* 只有"连能力报文都还没收到"的时候才需要催和超时。
@@ -704,27 +578,20 @@ void DevPdService(void)
                        所以它不会主动重发能力报文，只复位本地 PHY 是永远等不到的。
                        受电端要重新同步，标准做法是发 Soft Reset：源端回 Accept，
                        紧接着重发一份能力报文，之后由 PdHandleMsg() 当场发 Request 接上。 */
-                    PdSoftReset();
+                    PdLoadHeader(0u, DEF_TYPE_SOFT_RESET);
+                    if (PdSend(0u) != E_OK)
+                    {
+                        BspPdPhyReset();            /* 连 Soft Reset 都发不出去：本地 PHY 重来 */
+                    }
                 }
             }
         }
     }
-    else if (tLink.eState == E_DEV_PD_WAIT_ACCEPT)
+    else if ((tLink.eState == E_DEV_PD_WAIT_ACCEPT) || (tLink.eState == E_DEV_PD_WAIT_PS_RDY))
     {
         if (tLink.u16Timer > (uint16_t)DEV_PD_T_ACCEPT)
         {
-            /* 对端不理我们的 Request：以前直接进 ERROR 就再也出不来了，
-               现在按协议发 Soft Reset 重新同步，源端会重发能力报文。 */
-            log_warn("PD accept timeout, soft reset");
-            PdSoftReset();
-        }
-    }
-    else if (tLink.eState == E_DEV_PD_WAIT_PS_RDY)
-    {
-        if (tLink.u16Timer > (uint16_t)DEV_PD_T_PS_RDY)
-        {
-            log_warn("PD ps_rdy timeout, soft reset");
-            PdSoftReset();
+            tLink.eState = E_DEV_PD_ERROR;                /* 对端不理我们 */
         }
     }
     else
@@ -785,9 +652,7 @@ void DevPdRestart(void)
     tLink.u8PendIndex   = 0u;
     tLink.u8ReqIndex    = 0u;
     tLink.u8ErrCnt      = 0u;
-    tLink.u8WaitCnt     = 0u;
     tLink.u16Timer      = 0u;
-    tLink.u16Holdoff    = 0u;
     tLink.u8ActiveIndex = 0xFFu;
     tLink.u16ActiveMv   = 0u;
     tLink.eState        = (tLink.u8Connected != 0u) ? E_DEV_PD_WAIT_SRC_CAP : E_DEV_PD_IDLE;
