@@ -22,8 +22,16 @@ extern "C" {
 /** @brief PD 任务节拍（毫秒）：必须与 Device 层要求的调用周期一致 */
 #define USER_PD_TASK_MS  DEV_PD_SERVICE_MS
 
-/** @brief 上电后默认想请求第几个档位（档位表下标，不是报文里的序号） */
+/** @brief 上电后默认想请求第几个档位（档位表下标，不报文里的序号） */
 #define USER_PD_DEFAULT_INDEX  (0u)
+
+/**
+ * @brief 上电后延时多久自动启动 PD 的 PHY（毫秒）
+ * @note  不能开机就起：PD 的模拟前端（CC 比较器、BMC 收发器）一上电就从 3V3
+ *        抽电流，余量小的板子会被它拉塌成 POR 复位。这里给 3V3 和 LCD 一点时间
+ *        进入稳态再起。设成 0 表示不自动起，只能靠按键（KEY3 长按）。
+ */
+#define USER_PD_AUTOSTART_MS  (1000u)
 
 /** @brief 任务函数，主循环里 PT_TASK_REG 注册 */
 uint16_t UserPdTask(void);

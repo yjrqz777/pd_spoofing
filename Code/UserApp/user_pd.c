@@ -28,39 +28,18 @@ typedef struct
     uint8_t u8WantOutput;
     uint8_t u8ReqSwitch;    /* 1 = 还没把目标档位交给 Device */
 } tUserPdTgtDef;
+;
 
 static tUserPdTgtDef tTgt;    /* 产品目标与输出 */
 
-/** @brief 起 PD 的 PHY */
+/** @brief 起 PD 的 PHY（幂等）。按需启动的理由见 USER_PD_AUTOSTART_MS 的注释 */
 static void UserPdStart(void)
 {
-    tTgt.u8Index      = USER_PD_DEFAULT_INDEX;
-    tTgt.u8WantOutput = 0u;
-    tTgt.u8ReqSwitch  = 0u;
     DevPdInit();
     log_info("PD phy start");
 }
 
-/** @brief 协商是否已完成且当前生效档位与目标档位一致 */
-static uint8_t UserPdContractReady(void)
-{
-    const tDevPdPdoDef *ptPdo;
-
-    if ((DevPdIsConnected() == 0u) || (DevPdGetState() != E_DEV_PD_READY))
-    {
-        return 0u;
-    }
-
-    ptPdo = DevPdGetPdo(tTgt.u8Index);
-    if (ptPdo == 0)
-    {
-        return 0u;
-    }
-
-    return (DevPdGetActiveIndex() == ptPdo->u8PdoIndex) ? 1u : 0u;
-}
-
-/** @brief 把当前目标档位交给 Device；E_OK = 已登记或已在目标档位 */
+/** @brief 把当前目标档位交给 Device；E_OK = 已登记，等它发出去 */
 static eStatusDef UserPdRequest(void)
 {
     const tDevPdPdoDef *ptPdo = DevPdGetPdo(tTgt.u8Index);
@@ -70,24 +49,19 @@ static eStatusDef UserPdRequest(void)
         return E_ERROR;                             /* 档位表还没解析出来 */
     }
 
-    if ((DevPdGetState() == E_DEV_PD_READY) && (DevPdGetActiveIndex() == ptPdo->u8PdoIndex))
-    {
-        return E_OK;                                /* 已在目标档位，避免重复请求 */
-    }
-
     return DevPdRequestPdo(ptPdo->u8PdoIndex);
 }
 
-/** @brief 按协商结果与用户意图开关 VOUT */
+/** @brief 按协商结果开关 VOUT */
 static void UserPdApply(void)
 {
-    if ((tTgt.u8WantOutput != 0u) && (UserPdContractReady() != 0u))
+    if (tTgt.u8WantOutput != 0u)
     {
-        BspGpioSetVout(1u);                         /* 协商就绪且档位匹配，接通输出 */
+        BspGpioSetVout(1u);                     /* 电压已到位，接通输出 */
     }
-    else
+    else if (tTgt.u8WantOutput == 0u)                     /* 只有用户明确关机才断输出 */
     {
-        BspGpioSetVout(0u);                         /* 未使能、协商未就绪或断连时关断输出 */
+        BspGpioSetVout(0u);
     }
 }
 
@@ -95,29 +69,21 @@ static void UserPdApply(void)
 static void UserPdService(void)
 {
     static uint8_t u8LastState = E_DEV_PD_IDLE;
-    uint8_t u8Count = DevPdGetPdoCount();
-
-    if (DevPdIsConnected() == 0u)
+    if (DevPdIsConnected() == 0)        /* 插拔变化打一条，方便看 */
     {
-        tTgt.u8WantOutput = 0u;                     /* 断连立刻撤销输出意图，重连后需重新长按确认 */
-        tTgt.u8ReqSwitch  = 1u;                     /* 下次插上后重新对齐目标档位 */
-    }
-    else if ((u8Count != 0u) && (tTgt.u8Index >= u8Count))
-    {
-        tTgt.u8Index     = USER_PD_DEFAULT_INDEX;   /* 新电源档位数更少时回退到默认档 */
-        tTgt.u8ReqSwitch = 1u;
+        tTgt.u8ReqSwitch = 1u;                 /* 刚插上，重新申请目标档位 */
     }
 
-    if (DevPdGetState() != u8LastState)             /* 协商状态变化打一条 */
+    if (DevPdGetState() != u8LastState)          /* 协商状态变化也打一条 */
     {
         u8LastState = DevPdGetState();
         log_info("PD state %u, pdo %u",
-                 (unsigned)u8LastState, (unsigned)u8Count);
+                 (unsigned)u8LastState, (unsigned)DevPdGetPdoCount());
     }
 
     /* 首次收到能力表后必须完成基础协商，否则源端等待 Request 超时后会
-     * Hard Reset 并短暂切断 VBUS。本板由 VBUS 供电，会因此循环复位。
-     * 是否导通后级输出仍由 tTgt.u8WantOutput 与协商状态共同决定。 */
+        * Hard Reset 并短暂切断 VBUS。本板由 VBUS 供电，会因此循环复位。
+        * 是否导通后级输出仍由 tTgt.u8WantOutput 决定，与 PD 协商解耦。 */
     if ((tTgt.u8ReqSwitch != 0u) && (DevPdIsConnected() != 0u))
     {
         if (UserPdRequest() == E_OK)
@@ -254,9 +220,4 @@ uint16_t UserPdGetTargetMv(void)
 uint16_t UserPdGetActiveMv(void)
 {
     return DevPdGetActiveMv();
-}
-
-uint8_t UserPdIsReady(void)
-{
-    return ((tTgt.u8WantOutput != 0u) && (UserPdContractReady() != 0u)) ? 1u : 0u;
 }
