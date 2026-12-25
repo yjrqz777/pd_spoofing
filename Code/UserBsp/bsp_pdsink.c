@@ -1,6 +1,7 @@
 
 
 #include "bsp_pdsink.h"
+#include "bsp_time.h"
 
 /* ---- 模块内部状态（按用途分成两组） ---- */
 
@@ -138,6 +139,10 @@ void BspPdPhyInit(void)
 
 void BspPdPhyReset(void)
 {
+    BspTime2Close();
+    tFlag.u8RxLen   = 0u;
+    tFlag.u8RxReady = 0u;
+    tFlag.u8AckPend = 0u;
     BspPdSinkInit();
     BspPdRxMode();
 }
@@ -220,6 +225,10 @@ eStatusDef BspPdSend(const uint8_t *pu8Data, uint8_t u8Len)
 {
     uint8_t  u8Try;
     uint16_t u16Wait;
+#if (BSP_PD_TX_WAIT_GOODCRC != 0u)
+    uint8_t  u8AckOk;
+    uint8_t  u8ExpectedMsgId;
+#endif
 
     if ((pu8Data == 0) || (u8Len == 0u) || (u8Len > BSP_PD_FRAME_MAX))
     {
@@ -229,6 +238,10 @@ eStatusDef BspPdSend(const uint8_t *pu8Data, uint8_t u8Len)
     {
         return E_BUSY;
     }
+
+#if (BSP_PD_TX_WAIT_GOODCRC != 0u)
+    u8ExpectedMsgId = (u8Len >= 2u) ? (uint8_t)(pu8Data[1] & 0x0Eu) : 0u;
+#endif
 
     for (u8Try = 0u; u8Try < (uint8_t)BSP_PD_TX_TRY; u8Try++)
     {
@@ -242,42 +255,57 @@ eStatusDef BspPdSend(const uint8_t *pu8Data, uint8_t u8Len)
         {
             u16Wait--;
         }
+        USBPD->STATUS |= IF_TX_END;                /* 写 1 清标志（超时也要清） */
         if (u16Wait == 0u)
         {
+            BspPdRxMode();
             log_warn("PD phy TX_END timeout, try %u status=%02X",
                      (unsigned)(u8Try + 1u), (unsigned)USBPD->STATUS);
+            continue;
         }
-        USBPD->STATUS |= IF_TX_END;                /* 写 1 清标志（超时也要清） */
 
-        // /* 不管 GoodCRC */
-        // USBPD->PORT_CC1 &= ~CC_LVE;
-        // USBPD->PORT_CC2 &= ~CC_LVE;
-        // USBPD->CONFIG |= PD_ALL_CLR;
-        // USBPD->CONFIG &= ~PD_ALL_CLR;
-        // USBPD->CONTROL &= ~PD_TX_EN;
-        // USBPD->DMA = (uint32_t)(uint8_t *)tBuf.au8Rx;
-        // USBPD->BMC_CLK_CNT = UPD_TMR_RX_48M;
-        // USBPD->CONTROL |= BMC_START;
+#if (BSP_PD_TX_WAIT_GOODCRC != 0u)
+        /* 切到接收，等对端的 GoodCRC（USB-PD tReceive = 0.9ms ~ 1.1ms，这里给约 1.2ms 窗口） */
+        USBPD->PORT_CC1 &= ~CC_LVE;
+        USBPD->PORT_CC2 &= ~CC_LVE;
+        USBPD->CONFIG |= PD_ALL_CLR;
+        USBPD->CONFIG &= ~PD_ALL_CLR;
+        USBPD->CONTROL &= ~PD_TX_EN;
+        USBPD->DMA = (uint32_t)(uint8_t *)tBuf.au8Rx;
+        USBPD->BMC_CLK_CNT = UPD_TMR_RX_48M;
+        USBPD->CONTROL |= BMC_START;
 
-        // u16Wait = 250u;                            /* 约 750us 的接收窗口 */
-        // while (u16Wait != 0u)
-        // {
-        //     if ((USBPD->STATUS & IF_RX_ACT) != 0u)
-        //     {
-        //         USBPD->STATUS |= IF_RX_ACT;
-        //         if ((USBPD->BMC_BYTE_CNT == 6u) &&             /* 控制报文的线上长度 */
-        //             ((tBuf.au8Rx[0] & 0x1Fu) == DEF_TYPE_GOODCRC))
-        //         {
-        //             break;                             /* 对端确认了 */
-        //         }
-        //     }
-        //     Delay_Us(3);
-        //     u16Wait--;
-        // }
+        u8AckOk = 0u;
+        u16Wait = 400u;                            /* 约 1.2ms 的接收窗口 */
+        while (u16Wait != 0u)
+        {
+            if ((USBPD->STATUS & IF_RX_ACT) != 0u)
+            {
+                uint8_t u8Sop = (uint8_t)(USBPD->STATUS & MASK_PD_STAT);
+                USBPD->STATUS |= IF_RX_ACT;
+
+                if ((u8Sop == (uint8_t)PD_RX_SOP0) &&
+                    (USBPD->BMC_BYTE_CNT == 6u) &&
+                    ((tBuf.au8Rx[0] & 0x1Fu) == (uint8_t)DEF_TYPE_GOODCRC) &&
+                    ((tBuf.au8Rx[1] & 0x0Eu) == u8ExpectedMsgId))
+                {
+                    u8AckOk = 1u;                  /* 对端确认了本条消息 ID */
+                    break;
+                }
+
+                /* 收到非匹配帧：重新拉起接收，继续在窗口内等 GoodCRC */
+                USBPD->CONFIG |= PD_ALL_CLR;
+                USBPD->CONFIG &= ~PD_ALL_CLR;
+                USBPD->DMA = (uint32_t)(uint8_t *)tBuf.au8Rx;
+                USBPD->CONTROL |= BMC_START;
+            }
+            Delay_Us(3);
+            u16Wait--;
+        }
 
         BspPdRxMode();                             /* 不管成没成，都恢复接收模式 */
 
-        if (u16Wait != 0u)
+        if (u8AckOk != 0u)
         {
             return E_OK;
         }
@@ -286,6 +314,10 @@ eStatusDef BspPdSend(const uint8_t *pu8Data, uint8_t u8Len)
                  (unsigned)(u8Try + 1u), (unsigned)USBPD->BMC_BYTE_CNT,
                  (unsigned)tBuf.au8Rx[0], (unsigned)tBuf.au8Rx[1],
                  (unsigned)USBPD->STATUS);
+#else
+        BspPdRxMode();
+        return E_OK;
+#endif
     }
 
     return E_ERROR;                                /* 重发完还没等到确认 */
@@ -313,14 +345,8 @@ void USBPD_IRQHandler(void)
             if ((tFlag.u8RxLen >= 6u) &&
                 ((tFlag.u8RxLen != 6u) || (u8Type != (uint8_t)DEF_TYPE_GOODCRC)))
             {
-                BspTime2Start();    
-
-
-                // tBuf.au8Ack[0] = 0x41u;                                  /* GoodCRC 头 */
-                // tBuf.au8Ack[1] = (uint8_t)(tBuf.au8Rx[1] & 0x0Eu);         /* 回它的消息 ID */
-                // tFlag.u8AckPend = 1u;
-                // USBPD->CONFIG |= IE_TX_END;                            /* 只这一次开发送完成中断 */
-                // BspPdTxStart(tBuf.au8Ack, 2u, UPD_SOP0);
+                tFlag.u8AckPend = 1u;               /* 提前置忙，防止 30us 延时窗口内主循环插入发送 */
+                BspTime2Start();
             }
             /* 收的是 GoodCRC 就什么也不做：硬件仍停在接收态，上层也不需要看它 */
         }
@@ -360,10 +386,10 @@ void TIM2_UP_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
 void TIM2_UP_IRQHandler(void)
 {
     TIM_ClearITPendingBit(TIM2, TIM_IT_Update);
+    BspTime2Close();
     tBuf.au8Ack[0] = 0x41u;                                  /* GoodCRC 头 */
     tBuf.au8Ack[1] = (uint8_t)(tBuf.au8Rx[1] & 0x0Eu);         /* 回它的消息 ID */
     tFlag.u8AckPend = 1u;
     USBPD->CONFIG |= IE_TX_END;                            /* 只这一次开发送完成中断 */
     BspPdTxStart(tBuf.au8Ack, 2u, UPD_SOP0);
-    BspTime2Close();
 }
