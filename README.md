@@ -47,3 +47,4 @@ CH32X035G8U6 的 USB-PD 受电板固件：向电源要一档电压，按需从 X
 - [`doc/PROJECT_LAYERING.md`](doc/PROJECT_LAYERING.md)：分层约定
 - [`doc/FLOW.md`](doc/FLOW.md)：屏幕刷新流程
 - [`doc/PD_RESET_ROOT_CAUSE.md`](doc/PD_RESET_ROOT_CAUSE.md)：PD 反复复位排查
+- [`doc/CHANGELOG.md`](doc/CHANGELOG.md)：变更日志
