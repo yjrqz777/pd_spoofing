@@ -1,6 +1,7 @@
 #include "user_display.h"
 
 #include "Components/color/color.h"
+#include "UserBsp/bsp_gpio.h"
 #include "UserBsp/bsp_ws2812.h"
 #include "UserDev/ws2812/dev_ws2812.h"
 #include "UserDev/st7789v/dev_st7789v.h"
@@ -33,32 +34,6 @@ sDisModeTableDef sDisModeTable[E_SYSTEM_MAX] =
     {E_SYSTEM_OFF,     DisplayOff},
     {E_SYSTEM_RUN,     DisplayRun},
 };
-
-
-
-
-/* 把那段逐灯点亮的逻辑抽成一个函数，DisplayPowerOn 只负责调用 */
-static void DisplayLightUpOneByOne(void)
-{
-    static uint16_t timeCount = 0;
-    static uint8_t u8i = 1;                 /* 当前已点亮的灯数：1 到 4 */
-    uint8_t index;
-
-    ColorHsvToRgb(DISPLAY_HUE_RED, 255, 20, &u8Red, &u8Green, &u8Blue);
-
-    if (++timeCount >= 250 / DISPLAY_TASK_MS)
-    {
-        timeCount = 0;
-        if (u8i < 4)                        /* 每 250ms 多点亮一个，全部点亮后保持 */
-        {
-            u8i++;
-        }
-    }
-
-    /* 帧缓冲每拍都被清空重画，所以每个周期都要把当前应亮的灯重新写一遍 */
-    index = (uint8_t)((_0000_0001 << u8i) - 1);
-    DevWs2812SetMask(index, u8Red, u8Green, u8Blue);
-}
 
 
 
@@ -268,7 +243,10 @@ uint16_t UserDisplayTask(void)
         PT_WAIT_UNTIL(DISPLAY_TASK_MS / OS_TICK_MS);
         // Ws2812Contorl();
         DevWs2812Fill(0,0,0);
-        sDisModeTable[tSysData.eState].pfDisplay();
+        if (tSysData.eState < E_SYSTEM_MAX)
+        {
+            sDisModeTable[tSysData.eState].pfDisplay();
+        }
         // DisplayRun();
 
         (void)DevSt7789vShow();
