@@ -27,9 +27,6 @@ extern "C" {
 /** @brief BspPdSend() 里一帧最多重发几次 */
 #define BSP_PD_TX_TRY     (3u)
 
-/** @brief 1 = BspPdSend() 等待对端 GoodCRC 并校验消息 ID；0 = 仅等本地发送完成 */
-#define BSP_PD_TX_WAIT_GOODCRC  (1u)
-
 /**
  * @brief 中断里回 GoodCRC 之前等的微秒数
  * @note  对端发完报文后要把接收窗口打开才听得见我们的应答，回太快它收不到。
