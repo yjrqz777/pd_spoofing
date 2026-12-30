@@ -15,6 +15,7 @@
 #include "UserBsp/bsp_adc.h"
 #include "UserBsp/bsp_ws2812.h"
 #include "UserBsp/bsp_spi.h"
+#include "UserBsp/bsp_uart.h"
 
 #include "UserDev/button/dev_button.h"
 #include "UserDev/st7789v/dev_st7789v.h"
@@ -74,7 +75,7 @@ static void System_Init(void)
     SystemCoreClockUpdate();
     Delay_Init();
 
-    USART_Printf_Init(115200);
+    BspUartInit(115200);
 
     printf("           _                              __ _             \r\n");
     printf(" _ __   __| |      ___ _ __   ___   ___  / _(_)_ __   __ _ \r\n");
