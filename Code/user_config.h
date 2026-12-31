@@ -103,7 +103,7 @@
  * NETLIST: LOG-TX = PB10 -> R34 100R -> H2.2；LOG-RX = PB11 -> R35 100R -> H2.3
  * 依据：数据手册 QFN28 引脚表 —— PB10 = TX1，PB11 = RX1，即 USART1 的
  *       默认 TX/RX 引脚。
- * WCH 库 debug.c 的 USART_Printf_Init() 已按此配置 PB10 为 USART1_TX，
+ * 日志串口由 UserBsp/bsp_uart.c 的 BspUartInit() 按此配置 PB10 为 USART1_TX，
  * 因此 printf 日志直接输出到 H2 排针。 */
 #define LOG_TX_PORT         GPIOB
 #define LOG_TX_PIN          GPIO_Pin_10

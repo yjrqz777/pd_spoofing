@@ -20,7 +20,7 @@
 #include "user_config.h"
 
 #include "ch32x035.h"          /* 器件寄存器定义 + ch32x035_conf.h 外设声明 */
-#include "debug.h"             /* Delay_Init/Delay_Ms/Delay_Us/USART_Printf_Init */
+#include "debug.h"             /* Delay_Init/Delay_Ms/Delay_Us */
 #include "Components/assert/assert.h"
 #include "Components/log/src/log.h"
 #include "Components/filter/filter.h"

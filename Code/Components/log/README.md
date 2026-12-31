@@ -33,10 +33,11 @@
 
 ```c
 #include "Components/log/src/log.h"     /* user_global.h 已统一包含 */
+#include "UserBsp/bsp_uart.h"
 
 int main(void)
 {
-    USART_Printf_Init(115200);          /* printf 重定向到日志串口，需先于第一条日志 */
+    BspUartInit(115200);                /* printf 重定向到日志串口，需先于第一条日志 */
 
     log_init(NULL, LOG_DEBUG);          /* 设置时间回调 + 最低输出级别；时间回调暂不启用传 NULL */
 

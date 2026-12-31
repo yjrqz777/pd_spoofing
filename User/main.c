@@ -38,27 +38,27 @@ static void System_PrintResetReason(void)
 {
     if (RCC_GetFlagStatus(RCC_FLAG_PORRST) != RESET)
     {
-        printf("reset: POR\r\n");       /* 上电复位 */
+        log_info("reset: POR");         /* 上电复位 */
     }
     if (RCC_GetFlagStatus(RCC_FLAG_PINRST) != RESET)
     {
-        printf("reset: PIN\r\n");       /* 复位脚：上电或按了复位键 */
+        log_info("reset: PIN");         /* 复位脚：上电或按了复位键 */
     }
     if (RCC_GetFlagStatus(RCC_FLAG_IWDGRST) != RESET)
     {
-        printf("reset: IWDG\r\n");      /* 独立看门狗：上一次多半是卡死了 */
+        log_warn("reset: IWDG");        /* 独立看门狗：上一次多半是卡死了 */
     }
     if (RCC_GetFlagStatus(RCC_FLAG_WWDGRST) != RESET)
     {
-        printf("reset: WWDG\r\n");      /* 窗口看门狗 */
+        log_warn("reset: WWDG");        /* 窗口看门狗 */
     }
     if (RCC_GetFlagStatus(RCC_FLAG_SFTRST) != RESET)
     {
-        printf("reset: SOFT\r\n");      /* 软件复位 */
+        log_info("reset: SOFT");        /* 软件复位 */
     }
     if (RCC_GetFlagStatus(RCC_FLAG_LPWRRST) != RESET)
     {
-        printf("reset: LPWR\r\n");      /* 低功耗复位 */
+        log_warn("reset: LPWR");        /* 低功耗复位 */
     }
 
     RCC_ClearFlag();
@@ -77,16 +77,16 @@ static void System_Init(void)
 
     BspUartInit(115200);
 
-    printf("           _                              __ _             \r\n");
-    printf(" _ __   __| |      ___ _ __   ___   ___  / _(_)_ __   __ _ \r\n");
-    printf("| '_ \\ / _` |_____/ __| '_ \\ / _ \\ / _ \\| |_| | '_ \\ / _` |\r\n");
-    printf("| |_) | (_| |_____\\__ \\ |_) | (_) | (_) |  _| | | | | (_| |\r\n");
-    printf("| .__/ \\__,_|     |___/ .__/ \\___/ \\___/|_| |_|_| |_|\\__, |\r\n");
-    printf("|_|                   |_|                            |___/ \r\n");
+    log_raw("           _                              __ _             \r\n"
+            " _ __   __| |      ___ _ __   ___   ___  / _(_)_ __   __ _ \r\n"
+            "| '_ \\ / _` |_____/ __| '_ \\ / _ \\ / _ \\| |_| | '_ \\ / _` |\r\n"
+            "| |_) | (_| |_____\\__ \\ |_) | (_) | (_) |  _| | | | | (_| |\r\n"
+            "| .__/ \\__,_|     |___/ .__/ \\___/ \\___/|_| |_|_| |_|\\__, |\r\n"
+            "|_|                   |_|                            |___/ \r\n");
 
-    printf("SYSCLK=%lu Hz ChipID=%08lx\r\n",
-           (unsigned long)SystemCoreClock, (unsigned long)DBGMCU_GetCHIPID());
-    printf("\rby:YJRQZ777\r\n");
+    log_info("SYSCLK=%lu Hz ChipID=%08lx",
+             (unsigned long)SystemCoreClock, (unsigned long)DBGMCU_GetCHIPID());
+    log_info("by:YJRQZ777");
 
     System_PrintResetReason();
 }
