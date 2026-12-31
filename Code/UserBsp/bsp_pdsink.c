@@ -1,6 +1,7 @@
 
 
 #include "bsp_pdsink.h"
+#include "bsp_time.h"   /* BspTime2Start / BspTime2Close */
 
 /* ---- 模块内部状态（按用途分成两组） ---- */
 
